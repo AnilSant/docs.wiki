@@ -1,48 +1,13 @@
+Here’s a simpler way to explain the migration process:
 
-locals {
-region-enabled = coalesce(
-    lookup(var.params.request.fixtures.regions.us-east-1.aws_services, "enabled", false) ? "us-east-1":
-    lookup(var.params.request.fixtures.regions.us-east-2.aws_services, "enabled", false) ? "us-east-2":
-    "us-west-2"
-)
-}
-resource "aws_vpc" "vpc-prod" {
-  cidr_block = "172.16.0.0/16"
-
-  tags = {
-    Name = "vpc-prod"
-  }
-}
-
-resource "aws_subnet" "subnet-prod" {
-  vpc_id            = aws_vpc.vpc-prod.id
-  cidr_block        = "172.16.10.0/24"
-  availability_zone = "us-west-2a"
-
-  tags = {
-    Name = "subnet-prod"
-  }
-}
-
-resource "aws_network_interface" "nic-prod" {
-  subnet_id   = aws_subnet.subnet-prod.id
-  private_ips = ["172.16.10.100"]
-
-  tags = {
-    Name = "primary_network_interface"
-  }
-}
-
-resource "aws_instance" "ec2-prod" {
-  ami           = "ami-005e54dee72cc1d00" # us-west-2
-  instance_type = "m6a.4xlarge"
-
-  network_interface {
-    network_interface_id = aws_network_interface.nic-prod.id
-    device_index         = 0
-  }
-
-  credit_specification {
-    cpu_credits = "unlimited"
-  }
-}
+1. What We’re Using Now:
+AWS Auth ConfigMap: Right now, we use a file called aws-auth ConfigMap to control who has access to the EKS cluster.
+How it works: This file lists IAM users/roles and links them to permissions inside Kubernetes.
+Why change: Managing access through this file is manual and not as flexible or scalable.
+2. What We Want for the Future:
+EKS Access Entries with IAM Roles for Service Accounts (IRSA): Instead of using a file, we’ll move to a system where AWS manages access directly using IAM roles.
+How it works: Each user or service will have an IAM role linked to a Kubernetes service account. AWS will handle permissions automatically.
+Why it’s better: This new system is more secure, scalable, and easier to manage, since AWS takes care of permissions without needing to manually edit files.
+Key Differences:
+Now: Manual file (aws-auth ConfigMap) for managing access.
+Future: Automated IAM roles (AWS-native permissions) linked to Kubernetes.
