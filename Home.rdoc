@@ -85,5 +85,65 @@ resource "aws_eks_cluster" "my_cluster" {
   # Other cluster configurations...
 }
 
+##########
+
+# Variables for environment and organization code
+variable "environment" {
+  description = "The environment (dev, stage, prod)"
+  type        = string
+}
+
+variable "organization_code" {
+  description = "The organization code (e.g., ORG123)"
+  type        = string
+}
+
+# Local variable for IAM role name based on organization code and environment
+locals {
+  eks_role_name = (
+    var.environment == "prod" && var.organization_code == "ORG123" ? "eks-cluster-access-prod-ORG123" :
+    var.environment == "prod" && var.organization_code == "ORG456" ? "eks-cluster-access-prod-ORG456" :
+    var.environment == "stage" && var.organization_code == "ORG123" ? "eks-cluster-access-stage-ORG123" :
+    var.environment == "stage" && var.organization_code == "ORG456" ? "eks-cluster-access-stage-ORG456" :
+    var.environment == "dev" && var.organization_code == "ORG789" ? "eks-cluster-access-dev-ORG789" :
+    "eks-cluster-access-default"  # Default role name if no match
+  )
+}
+
+# Fetch the IAM Role using the predefined role names
+data "aws_iam_role" "eks_cluster_access_role" {
+  name = local.eks_role_name
+}
+
+# AccessEntries Resource to grant access (Hypothetical Resource)
+resource "aws_eks_access_entry" "eks_access" {
+  count = var.environment == "prod" && var.organization_code == "ORG123" ? 1 : 0
+
+  cluster_name = aws_eks_cluster.eks_cluster.name
+  role_arn     = data.aws_iam_role.eks_cluster_access_role.arn
+
+  access_level = "cluster-admin"  # Grant cluster-admin access
+}
+
+# Kubernetes Cluster Role Binding (Optional)
+resource "kubernetes_cluster_role_binding" "cluster_admin_binding" {
+  count = var.environment == "prod" && var.organization_code == "ORG123" ? 1 : 0
+
+  metadata {
+    name = "cluster-admin-binding-${var.organization_code}"
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "ClusterRole"
+    name      = "cluster-admin"
+  }
+
+  subject {
+    kind      = "User"
+    name      = data.aws_iam_role.eks_cluster_access_role.arn
+    api_group = "rbac.authorization.k8s.io"
+  }
+}
 
 
