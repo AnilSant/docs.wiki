@@ -1,26 +1,89 @@
-Here’s a detailed expansion of the critical changes between AWS CLI versions 1.29.8 and 1.31.13:
+variable "environment" {
+  description = "The environment to deploy: prod or non-prod"
+  type        = string
+  default     = "non-prod"
+}
 
-### 1. *S3 Updates*:
-   - *S3 Object Lambda*: New commands to transform data returned by S3 GET requests, allowing custom processing at the object level.
-   - *Multipart Uploads*: Enhancements for handling multipart uploads with larger file sizes, improving stability and upload speeds.
-   - *Bucket Policies and ACLs*: Improved handling for fine-grained permissions, with changes to command behavior for managing bucket policies and Access Control Lists (ACLs).
+variable "project_type" {
+  description = "The type of project: internal or external"
+  type        = string
+  default     = "internal"
+}
 
-### 2. *EC2*:
-   - *New Instance Types*: Support added for the latest EC2 instance types, including high-performance compute and storage-optimized instances, reflecting AWS's expanding offerings.
-   - *Image Builder*: New capabilities to automate the creation and management of EC2 images (AMIs) with added support for creating Image Builder pipelines through the CLI.
-   - *State Management*: Enhanced commands for managing instance lifecycle states (e.g., start, stop, terminate), making automation more streamlined.
+################################
 
-### 3. *Lambda*:
-   - *Versioned Aliases*: Introduced the ability to create and manage versioned aliases, offering finer control over which function versions are used in specific environments.
-   - *Environment Variables*: Improved commands for managing Lambda environment variables, allowing easier updates without needing to redeploy the entire function.
-   - *Concurrency Controls*: New options to manage reserved concurrency settings for Lambda functions, which lets users control how many instances of a function can run simultaneously.
+resource "aws_eks_access_entry" "admin_access" {
+  cluster_name = aws_eks_cluster.my_cluster.name
+  username     = var.environment == "prod" ? "prod-admin" : "non-prod-admin"
+  
+  # Role condition based on both environment and project_type
+  role_arn = var.environment == "prod" && var.project_type == "internal" ? 
+    aws_iam_role.internal_prod_admin.arn :
+  var.environment == "prod" && var.project_type == "external" ? 
+    aws_iam_role.external_prod_admin.arn :
+  var.environment == "non-prod" && var.project_type == "internal" ? 
+    aws_iam_role.internal_nonprod_admin.arn :
+    aws_iam_role.external_nonprod_admin.arn
+  
+  # Kubernetes groups can also be conditional
+  groups = var.environment == "prod" ? ["system:masters"] : ["eks-users"]
+}
+###############################
 
-### 4. *Security Fixes*:
-   - *IAM Permission Enhancements*: Critical fixes addressing security vulnerabilities related to IAM policy assignments and inline permissions, improving the security posture of AWS CLI users.
-   - *Encryption and Authentication*: New CLI options to enforce encryption in transit for certain services, and added better error handling for failed authentications with AWS service endpoints.
+resource "aws_iam_role" "internal_prod_admin" {
+  name = "internal-prod-admin-role"
+  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
+}
 
-### 5. *Deprecation Notices*:
-   - *Legacy EC2 Endpoints*: Older API endpoints and certain command options related to legacy services or features (such as obsolete instance types) were marked for deprecation, with warnings to migrate to the newer options.
-   - *S3 Signature Version 2*: Announced deprecation of S3 Signature Version 2, urging users to adopt Signature Version 4 for enhanced security when signing requests.
+resource "aws_iam_role" "external_prod_admin" {
+  name = "external-prod-admin-role"
+  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
+}
 
-These critical changes reflect both functionality improvements and security enhancements, as well as the gradual phasing out of older, less secure features.
+resource "aws_iam_role" "internal_nonprod_admin" {
+  name = "internal-nonprod-admin-role"
+  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
+}
+
+resource "aws_iam_role" "external_nonprod_admin" {
+  name = "external-nonprod-admin-role"
+  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
+}
+
+# You can define attachments for the specific permissions if needed, like AdministratorAccess for prod and PowerUser for non-prod.
+resource "aws_iam_role_policy_attachment" "internal_prod_attach" {
+  role       = aws_iam_role.internal_prod_admin.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+resource "aws_iam_role_policy_attachment" "external_prod_attach" {
+  role       = aws_iam_role.external_prod_admin.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+resource "aws_iam_role_policy_attachment" "internal_nonprod_attach" {
+  role       = aws_iam_role.internal_nonprod_admin.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+}
+
+resource "aws_iam_role_policy_attachment" "external_nonprod_attach" {
+  role       = aws_iam_role.external_nonprod_admin.name
+  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+}
+
+
+###############################
+module "access_roles" {
+  source       = "./path_to_eks_access_roles"
+  environment  = var.environment
+  project_type = var.project_type
+}
+
+resource "aws_eks_cluster" "my_cluster" {
+  name     = "${var.environment}-${var.project_type}-eks-cluster"
+  role_arn = module.access_roles.admin_access.role_arn
+  # Other cluster configurations...
+}
+
+
+
