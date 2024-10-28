@@ -1,136 +1,43 @@
-variable "environment" {
-  description = "The environment to deploy: prod or non-prod"
-  type        = string
-  default     = "non-prod"
-}
-
-variable "project_type" {
-  description = "The type of project: internal or external"
-  type        = string
-  default     = "internal"
-}
-
-################################
-
-resource "aws_eks_access_entry" "admin_access" {
-  cluster_name = aws_eks_cluster.my_cluster.name
-  username     = var.environment == "prod" ? "prod-admin" : "non-prod-admin"
-  
-  # Role condition based on both environment and project_type
-  role_arn = var.environment == "prod" && var.project_type == "internal" ? 
-    aws_iam_role.internal_prod_admin.arn :
-  var.environment == "prod" && var.project_type == "external" ? 
-    aws_iam_role.external_prod_admin.arn :
-  var.environment == "non-prod" && var.project_type == "internal" ? 
-    aws_iam_role.internal_nonprod_admin.arn :
-    aws_iam_role.external_nonprod_admin.arn
-  
-  # Kubernetes groups can also be conditional
-  groups = var.environment == "prod" ? ["system:masters"] : ["eks-users"]
-}
-###############################
-
-resource "aws_iam_role" "internal_prod_admin" {
-  name = "internal-prod-admin-role"
-  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
-}
-
-resource "aws_iam_role" "external_prod_admin" {
-  name = "external-prod-admin-role"
-  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
-}
-
-resource "aws_iam_role" "internal_nonprod_admin" {
-  name = "internal-nonprod-admin-role"
-  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
-}
-
-resource "aws_iam_role" "external_nonprod_admin" {
-  name = "external-nonprod-admin-role"
-  assume_role_policy = data.aws_iam_policy_document.eks_assume_role_policy.json
-}
-
-# You can define attachments for the specific permissions if needed, like AdministratorAccess for prod and PowerUser for non-prod.
-resource "aws_iam_role_policy_attachment" "internal_prod_attach" {
-  role       = aws_iam_role.internal_prod_admin.name
-  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
-}
-
-resource "aws_iam_role_policy_attachment" "external_prod_attach" {
-  role       = aws_iam_role.external_prod_admin.name
-  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
-}
-
-resource "aws_iam_role_policy_attachment" "internal_nonprod_attach" {
-  role       = aws_iam_role.internal_nonprod_admin.name
-  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
-}
-
-resource "aws_iam_role_policy_attachment" "external_nonprod_attach" {
-  role       = aws_iam_role.external_nonprod_admin.name
-  policy_arn = "arn:aws:iam::aws:policy/PowerUserAccess"
-}
-
-
-###############################
-module "access_roles" {
-  source       = "./path_to_eks_access_roles"
-  environment  = var.environment
-  project_type = var.project_type
-}
-
-resource "aws_eks_cluster" "my_cluster" {
-  name     = "${var.environment}-${var.project_type}-eks-cluster"
-  role_arn = module.access_roles.admin_access.role_arn
-  # Other cluster configurations...
-}
-
-##########
-
-# Variables for environment and organization code
-variable "environment" {
-  description = "The environment (dev, stage, prod)"
-  type        = string
-}
-
-variable "organization_code" {
-  description = "The organization code (e.g., ORG123)"
-  type        = string
-}
-
-# Local variable for IAM role name based on organization code and environment
+# Define a local variable to set IAM role name based on environment and organization code
 locals {
   eks_role_name = (
     var.environment == "prod" && var.organization_code == "ORG123" ? "eks-cluster-access-prod-ORG123" :
     var.environment == "prod" && var.organization_code == "ORG456" ? "eks-cluster-access-prod-ORG456" :
-    var.environment == "stage" && var.organization_code == "ORG123" ? "eks-cluster-access-stage-ORG123" :
-    var.environment == "stage" && var.organization_code == "ORG456" ? "eks-cluster-access-stage-ORG456" :
-    var.environment == "dev" && var.organization_code == "ORG789" ? "eks-cluster-access-dev-ORG789" :
-    "eks-cluster-access-default"  # Default role name if no match
+    var.environment != "prod" && var.organization_code == "ORG123" ? "eks-cluster-access-nonprod-ORG123" :
+    var.environment != "prod" && var.organization_code == "ORG456" ? "eks-cluster-access-nonprod-ORG456" :
+    "eks-cluster-access-default"  # Fallback role name if no match
   )
 }
 
-# Fetch the IAM Role using the predefined role names
+# Fetch the IAM Role based on the predefined role name
 data "aws_iam_role" "eks_cluster_access_role" {
   name = local.eks_role_name
 }
 
-# AccessEntries Resource to grant access (Hypothetical Resource)
-resource "aws_eks_access_entry" "eks_access" {
-  count = var.environment == "prod" && var.organization_code == "ORG123" ? 1 : 0
+# Define EKS AccessEntry Resource for Production
+resource "aws_eks_access_entry" "eks_access_prod" {
+  count = var.environment == "prod" ? 1 : 0  # Only applies for production environment
 
   cluster_name = aws_eks_cluster.eks_cluster.name
   role_arn     = data.aws_iam_role.eks_cluster_access_role.arn
-
-  access_level = "cluster-admin"  # Grant cluster-admin access
+  access_level = "cluster-admin"  # Grant full cluster-admin access in prod
 }
 
-# Kubernetes Cluster Role Binding (Optional)
-resource "kubernetes_cluster_role_binding" "cluster_admin_binding" {
-  count = var.environment == "prod" && var.organization_code == "ORG123" ? 1 : 0
+# Define EKS AccessEntry Resource for Non-Production
+resource "aws_eks_access_entry" "eks_access_nonprod" {
+  count = var.environment != "prod" ? 1 : 0  # Applies to non-production environments
+
+  cluster_name = aws_eks_cluster.eks_cluster.name
+  role_arn     = data.aws_iam_role.eks_cluster_access_role.arn
+  access_level = "read-only"  # Assign a limited access level in non-prod
+}
+
+# Optional: Kubernetes Cluster Role Binding for Production
+resource "kubernetes_cluster_role_binding" "cluster_admin_binding_prod" {
+  count = var.environment == "prod" && (var.organization_code == "ORG123" || var.organization_code == "ORG456") ? 1 : 0
 
   metadata {
-    name = "cluster-admin-binding-${var.organization_code}"
+    name = "cluster-admin-binding-prod-${var.organization_code}"
   }
 
   role_ref {
@@ -146,4 +53,23 @@ resource "kubernetes_cluster_role_binding" "cluster_admin_binding" {
   }
 }
 
+# Optional: Kubernetes Cluster Role Binding for Non-Production
+resource "kubernetes_cluster_role_binding" "cluster_readonly_binding_nonprod" {
+  count = var.environment != "prod" && (var.organization_code == "ORG123" || var.organization_code == "ORG456") ? 1 : 0
 
+  metadata {
+    name = "readonly-binding-nonprod-${var.organization_code}"
+  }
+
+  role_ref {
+    api_group = "rbac.authorization.k8s.io"
+    kind      = "ClusterRole"
+    name      = "view"  # Assigns read-only view permissions for non-prod
+  }
+
+  subject {
+    kind      = "User"
+    name      = data.aws_iam_role.eks_cluster_access_role.arn
+    api_group = "rbac.authorization.k8s.io"
+  }
+}
