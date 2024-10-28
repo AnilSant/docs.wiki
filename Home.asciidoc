@@ -1,4 +1,5 @@
 # Define a local variable to set IAM role name based on environment and organization code
+
 locals {
   eks_role_name = (
     var.environment == "prod" && var.organization_code == "ORG123" ? "eks-cluster-access-prod-ORG123" :
